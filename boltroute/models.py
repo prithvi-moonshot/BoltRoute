@@ -107,6 +107,11 @@ class ModelPool:
         self._loaded[name], self._sizes[name] = pair, need
         return pair
 
+    def unload_all(self) -> None:
+        """Unload every model except pinned ones (the router)."""
+        while self._loaded:
+            self._evict_oldest()
+
     def _evict_oldest(self) -> None:
         name, _ = self._loaded.popitem(last=False)
         self._sizes.pop(name, None)
