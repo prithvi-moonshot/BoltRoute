@@ -1,4 +1,4 @@
-# BoltRoute demo, recorded with vhs (https://github.com/charmbracelet/vhs): open docs/demo.tape: no such file or directory
+# BoltRoute demo, recorded with vhs (https://github.com/charmbracelet/vhs). Run: vhs docs/demo.tape
 # Everything runs for real. Needs boltroute on PATH and the standard models downloaded (boltroute init).
 # Corrections and config go to /tmp/boltroute-demo, so your own settings aren't touched.
 Output "docs/demo.gif"
