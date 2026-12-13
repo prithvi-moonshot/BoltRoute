@@ -1,7 +1,11 @@
 # Copyright 2026 Prithvi Rana
 # SPDX-License-Identifier: Apache-2.0
-"""Interactive REPL for BoltRoute."""
-from . import config
+"""Command line: `boltroute` (interactive chat) and `boltroute serve` (API server)."""
+import argparse
+import os
+from typing import List, Optional
+
+from . import __version__, config
 from .experts import default_experts
 from .memory import Memory
 from .models import ModelPool
@@ -16,7 +20,29 @@ HELP = """Commands:
   /exit             quit"""
 
 
-def main() -> None:
+def main(argv: Optional[List[str]] = None) -> None:
+    parser = argparse.ArgumentParser(prog="boltroute", description="Local-first LLM router for Apple Silicon.")
+    parser.add_argument("--version", action="version", version=f"boltroute {__version__}")
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("chat", help="interactive chat in the terminal (the default)")
+    serve_p = sub.add_parser("serve", help="run an OpenAI-compatible API server")
+    serve_p.add_argument("--host", default=os.getenv("BOLTROUTE_HOST", "127.0.0.1"),
+                         help="address to listen on (default 127.0.0.1, this Mac only)")
+    serve_p.add_argument("--port", type=int, default=int(os.getenv("BOLTROUTE_PORT", "8484")),
+                         help="port to listen on (default 8484)")
+    serve_p.add_argument("--api-key", default=os.getenv("BOLTROUTE_API_KEY"),
+                         help="require this key as 'Authorization: Bearer <key>' (required off localhost)")
+    args = parser.parse_args(argv)
+
+    if args.command == "serve":
+        from .server import serve
+
+        serve(host=args.host, port=args.port, api_key=args.api_key)
+    else:
+        repl()
+
+
+def repl() -> None:
     print("BoltRoute REPL (type /help for commands). Models download on first use.")
     pool = ModelPool(max_loaded=config.MAX_LOADED_EXPERTS)
     router = Router(pool)
