@@ -6,7 +6,7 @@ BoltRoute sends each query to the small local model best suited to it. A tiny ro
 
 Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
 
-> **Status: early prototype (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`), the memory governor, `boltroute bench`, and Ollama and LM Studio backends work today. See the [roadmap](#roadmap) for what's next.
+> **Status: early release (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`), the memory governor, `boltroute bench`, and Ollama and LM Studio backends work today. See the [roadmap](#roadmap) for what's next.
 
 ---
 
@@ -36,6 +36,15 @@ Each default is pinned to an exact commit (see [`boltroute/config.py`](boltroute
 ## Install
 
 ```bash
+pip install boltroute      # or run it without installing: uvx boltroute
+boltroute init             # picks models that fit your Mac and asks before downloading
+```
+
+`boltroute init` recommends a model set from your Mac's memory: **standard** (1.5B experts, about 2.9 GB to download) or, for Macs with 24 GB or more, **large** (7B experts, about 13 GB). It shows every model, its size and license, downloads only after you say yes, and saves your choice to `~/.boltroute/config.json`. Change sets any time with `boltroute init --pack standard` or `--pack large`. The large set hasn't been tested by the author yet.
+
+### From source
+
+```bash
 git clone https://github.com/prithvi-moonshot/BoltRoute.git
 cd BoltRoute
 python3 -m venv .venv
@@ -51,7 +60,7 @@ Or run `make install`.
 boltroute          # or: boltroute chat
 ```
 
-Each model downloads automatically the first time it's used, so the first answer for each role takes longer.
+If you skipped `boltroute init`, each model downloads automatically the first time it's used, so the first answer for each role takes longer.
 
 ```
 > write a python function to reverse a list
