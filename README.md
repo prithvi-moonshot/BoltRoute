@@ -12,7 +12,7 @@ Everything runs on your machine. The only network traffic is downloading each mo
 
 ## How it works
 
-1. **Router.** The router doesn't generate text. It turns each message into an embedding using `Qwen2.5-0.5B-Instruct` (the average of the model's final hidden states) and picks the intent (`coding`, `math` or `default`) whose [labeled examples](boltroute/examples.py) are closest. This takes about 10 ms per message on an M4. The router model stays in memory.
+1. **Router.** The router doesn't generate text. It turns each message into an embedding using `Qwen2.5-0.5B-Instruct` (the average of the model's final hidden states) and picks the intent (`coding`, `math` or `default`) whose [labeled examples](boltroute/examples.py) are closest. Messages unlike every example (such as "lol") go to the general model, and your corrections take priority (see [Teach the router](#teach-the-router)). This takes about 10 ms per message on an M4. The router model stays in memory.
 2. **Experts.** The chosen expert is loaded on first use. By default only one expert stays in memory at a time; switching to another expert unloads the previous one (least recently used first).
 3. **Memory governor.** Before loading a model, BoltRoute checks your Mac's real memory and won't load one that would leave too little free, which is when macOS starts swapping. If a model won't fit, an already-loaded model answers instead. See [Memory governor](#memory-governor).
 4. **Saved facts.** Facts you save with `/add` are included in the expert's prompt for the rest of the session. They are not saved to disk.
@@ -72,6 +72,7 @@ Example output; actual answers depend on the models.
 | `/del key` | Delete a saved fact |
 | `/mem` | Show saved facts |
 | `/models` | Show which models are in memory |
+| `/wrong intent` | The last message should have gone to `intent`; BoltRoute remembers |
 | `/exit` | Quit (or press Ctrl-D) |
 
 ## API server
@@ -105,11 +106,11 @@ print(reply.choices[0].message.content)
 
 In other apps, set the base URL to `http://127.0.0.1:8484/v1` and the model to `auto`. Without `--api-key`, any API key value is accepted.
 
-**Endpoints:** `POST /v1/chat/completions` (streaming supported), `GET /v1/models`, `GET /health`, and `GET /status` (loaded models and your Mac's memory).
+**Endpoints:** `POST /v1/chat/completions` (streaming supported), `GET /v1/models`, `GET /health`, `GET /status` (loaded models and your Mac's memory), and `POST /v1/boltroute/feedback` (see [Teach the router](#teach-the-router)).
 
 **Supported request fields:** `messages` (text only), `model`, `stream`, `stream_options.include_usage`, `max_tokens` / `max_completion_tokens`, `temperature` (default 0), `top_p`, `stop`.
 
-**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent and the router's scores. The router reads the last user message. If the chosen expert couldn't answer (memory too tight, or Ollama or LM Studio unavailable), the response also has an `X-BoltRoute-Fallback` header with the reason and the details in `boltroute.fallback`.
+**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent, the router's scores, and `decided_by`: `examples`, `low-confidence`, `feedback`, or `requested` when you named an expert. The router reads the last user message. If the chosen expert couldn't answer (memory too tight, or Ollama or LM Studio unavailable), the response also has an `X-BoltRoute-Fallback` header with the reason and the details in `boltroute.fallback`.
 
 **Speed (M4, 16 GB):** the first words of a streamed answer arrive in about 0.1 s once the expert is loaded. The first request to an expert also loads it, which takes about 1–2 s for a 1.5B model.
 
@@ -194,6 +195,8 @@ Set these environment variables to change the defaults. A model value can be a l
 | `BOLTROUTE_MATH_MODEL` | `mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit` (pinned) |
 | `BOLTROUTE_MAX_LOADED_EXPERTS` | `1` |
 | `BOLTROUTE_MIN_FREE_GB` | `2` (memory to keep free; doubled under warning pressure) |
+| `BOLTROUTE_MIN_ROUTE_SCORE` | `0.4` (below this, a message goes to the general model) |
+| `BOLTROUTE_FEEDBACK_FILE` | `~/.boltroute/feedback.jsonl` (your routing corrections) |
 | `BOLTROUTE_MAX_TOKENS` | `512` |
 | `BOLTROUTE_ALLOW_MODEL_CODE` | off (set to `1` to allow, see below) |
 
@@ -205,6 +208,7 @@ If you change a model, check its license before using it commercially; model wei
 - **No code from model repos.** `mlx-lm` will run a Python file a model repo names in its `config.json` (`model_file`). BoltRoute refuses such models by default, doesn't download Python files from model repos, and also tells `mlx-lm` to ignore `model_file`, so the file can't run even if the check is bypassed. Only for a model you trust, set `BOLTROUTE_ALLOW_MODEL_CODE=1`.
 - **Pinned defaults.** Because the default models are pinned to commits, a change pushed to those repos can't reach you until a BoltRoute release updates the pin.
 - **Model weights are data.** MLX models use `.safetensors`, a format that holds numbers only and can't run code.
+- **Your corrections stay on this Mac.** A message is saved only when you correct the router, in a file only you can read (`~/.boltroute/feedback.jsonl`). `boltroute feedback clear` deletes it.
 
 A model you choose without a `@revision` stays at whatever version you first downloaded. To update it, download it again (for example `hf download <repo>`), or pin a newer commit with `repo@revision`.
 
@@ -230,17 +234,50 @@ Not measured yet: answer quality, and energy (reading power on macOS needs admin
 Results on an M4 Mac with 16 GB (MLX 0.32.5, macOS 26.6.2, with the coding model's files already cached):
 
 ```
-Routing: 46/50 correct (clear 35/35, ambiguous 11/15), median 6.4 ms, p95 11.0 ms; router ready in 0.92 s
+Routing: 47/50 correct (clear 35/35, ambiguous 12/15), median 6.3 ms, p95 10.8 ms; router ready in 0.63 s; 2 sent to the general model as low-confidence
 
 Expert   Model                                Load   Memory  1st token  Gen tok/s    Peak
-coding   Qwen2.5-Coder-1.5B-Instruct-4bit    0.71s   0.81GB       75ms       94.2  1.31GB
+coding   Qwen2.5-Coder-1.5B-Instruct-4bit    0.29s   0.81GB       74ms      105.7  1.31GB
 
-Auto (message to first token, model already loaded): coding 85 ms (routing 8 ms)
+Auto (message to first token, model already loaded): coding 80 ms (routing 8 ms)
 ```
 
-The routing misses all went to `coding`: tech-adjacent questions that aren't programming ("explain how neural networks learn") and very short messages ("lol"). The test messages were written by the BoltRoute author, so treat routing accuracy as a sanity check, not a standard benchmark.
+Bench uses only the built-in examples, never your corrections, so results stay comparable across Macs. The remaining misses: two tech-adjacent questions that aren't programming ("explain how neural networks learn") went to `coding`, and a follow-up ("ok now do the same thing but in TypeScript") went to `default`. The router only sees the last message, so it can't tell what "the same thing" refers to. The test messages were written by the BoltRoute author, so treat routing accuracy as a sanity check, not a standard benchmark.
 
-To change routing, add examples to [`boltroute/examples.py`](boltroute/examples.py) or pass your own `(text, intent)` pairs to `Router(examples=...)`. New intents work the same way.
+To change routing for everyone, add examples to [`boltroute/examples.py`](boltroute/examples.py) or pass your own `(text, intent)` pairs to `Router(examples=...)`. New intents work the same way. To change it just for you, use corrections.
+
+## Teach the router
+
+When the router picks the wrong expert, tell it. BoltRoute saves the correction and routes that message, and close rewordings of it, your way from then on:
+
+```
+> explain how neural networks learn
+[coding] ...
+> /wrong default
+noted: messages like that will go to default
+> how do neural networks learn?
+[default (from your corrections)] ...
+```
+
+Other ways to correct it:
+
+```bash
+boltroute feedback add "explain how neural networks learn" default
+boltroute feedback list
+boltroute feedback clear
+curl http://127.0.0.1:8484/v1/boltroute/feedback -H "Content-Type: application/json" \
+  -d '{"message": "explain how neural networks learn", "intent": "default"}'
+```
+
+**How it decides.** A correction applies to messages at least 0.96 similar to the one you corrected. Measured on the router model, close rewordings score 0.962–0.990, while related but different messages score lower. For example, after correcting "my laptop is slow", the coding question "how do I speed up my python code?" scores 0.937, so it still goes to `coding`.
+
+**Low-confidence messages.** Messages that score under 0.4 against every intent (like "lol" or "double it") go to the general model, which can handle anything.
+
+**How this was tested:**
+
+- Rules were chosen on the 50 bench messages and checked on 30 fresh ones written before tuning.
+- **Low-confidence rule.** A rule that also used the gap between the top two intents scored better on the 50, but worse on the 30 fresh messages (27 vs 29 of 30), so it was dropped.
+- **Corrections.** With three corrections, the bench set went from 47 to 49/50 and the fresh set from 29 to 30/30. Related coding questions stayed with `coding`.
 
 ## Tests
 
@@ -252,7 +289,7 @@ The tests replace MLX with fakes, so they run in about a second and need no mode
 
 ## Roadmap
 
-- **Smarter routing**: send low-confidence messages to the general model, and learn from your feedback.
+- **Conversation-aware routing**: use earlier messages for follow-ups like "now do the same in TypeScript".
 - **Fuller benchmark**: answer quality and energy in `boltroute bench`, and a place to compare results across Macs.
 
 
