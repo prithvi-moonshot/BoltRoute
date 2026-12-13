@@ -6,7 +6,7 @@ BoltRoute sends each query to the small local model best suited to it. A tiny ro
 
 Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
 
-> **Status: early prototype (v0.1).** The interactive REPL below works today. The OpenAI-compatible server with `model: "auto"` and the memory-pressure-aware model manager are on the [roadmap](#roadmap) and not built yet.
+> **Status: early prototype (v0.1).** The terminal chat and the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`) work today. The memory-pressure-aware model manager is next on the [roadmap](#roadmap).
 
 ---
 
@@ -44,10 +44,10 @@ pip install -e ".[dev]"
 
 Or run `make install`.
 
-## Usage
+## Usage: terminal chat
 
 ```bash
-boltroute
+boltroute          # or: boltroute chat
 ```
 
 Each model downloads automatically the first time it's used, so the first answer for each role takes longer.
@@ -72,6 +72,60 @@ Example output; actual answers depend on the models.
 | `/mem` | Show saved facts |
 | `/models` | Show which models are in memory |
 | `/exit` | Quit (or press Ctrl-D) |
+
+## API server
+
+`boltroute serve` runs an OpenAI-compatible API on your Mac, so any app that talks to OpenAI can use your local models instead.
+
+```bash
+boltroute serve            # http://127.0.0.1:8484/v1
+```
+
+Use `model: "auto"` and BoltRoute picks the expert for each request. Use `coding`, `math` or `default` to choose one yourself.
+
+```bash
+curl http://127.0.0.1:8484/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Write a Python function that checks if a number is prime."}]}'
+```
+
+With the official OpenAI Python SDK:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8484/v1", api_key="unused")
+reply = client.chat.completions.create(
+    model="auto",
+    messages=[{"role": "user", "content": "Write a bash command to list files by size."}],
+)
+print(reply.choices[0].message.content)
+```
+
+In other apps, set the base URL to `http://127.0.0.1:8484/v1` and the model to `auto`. Without `--api-key`, any API key value is accepted.
+
+**Endpoints:** `POST /v1/chat/completions` (streaming supported), `GET /v1/models`, `GET /health`.
+
+**Supported request fields:** `messages` (text only), `model`, `stream`, `stream_options.include_usage`, `max_tokens` / `max_completion_tokens`, `temperature` (default 0), `top_p`, `stop`.
+
+**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent and the router's scores. The router reads the last user message.
+
+**Speed (M4, 16 GB):** the first words of a streamed answer arrive in about 0.1 s once the expert is loaded. The first request to an expert also loads it, which takes about 1–2 s for a 1.5B model.
+
+Requests are answered one at a time (MLX can't safely run two generations at once); others wait their turn.
+
+| Option | Default | |
+|---|---|---|
+| `--host` / `BOLTROUTE_HOST` | `127.0.0.1` | Address to listen on |
+| `--port` / `BOLTROUTE_PORT` | `8484` | Port |
+| `--api-key` / `BOLTROUTE_API_KEY` | none | Require `Authorization: Bearer <key>` |
+
+### Server security defaults
+
+- **This Mac only.** It listens on `127.0.0.1`. To listen on your network (`--host 0.0.0.0`) you must set an API key; BoltRoute refuses to start without one.
+- **Web pages can't use it.** Requests must address `localhost` (blocks DNS-rebinding attacks) and be sent as `application/json`, and the server grants no cross-origin (CORS) access. So a website you visit can't make your local models generate anything or read their answers.
+- **Limits.** Request bodies are capped at 1 MB and answers at 8,192 tokens.
+- **No conversation logging.** The server logs one line per request (method, path, status) and never the messages or answers.
 
 ## Configuration
 
@@ -121,7 +175,6 @@ The tests replace MLX with fakes, so they run in about a second and need no mode
 
 ## Roadmap
 
-- **`boltroute serve`**: an OpenAI-compatible local endpoint where `model: "auto"` picks the model per request.
 - **Memory governor**: read macOS memory pressure and never load a model that would push the Mac into swap.
 - **Use models you already have**: Ollama and LM Studio as backends.
 - **Smarter routing**: send low-confidence messages to the general model, and learn from your feedback.
