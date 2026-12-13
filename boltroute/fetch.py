@@ -76,14 +76,19 @@ def resolve(name: str, allow_code: bool = False) -> Path:
     return downloaded
 
 
-def is_cached(name: str) -> bool:
+def is_cached(name: str, allow_code: bool = False) -> bool:
     """True if the model is already on disk (local folder or complete cached copy). Never uses the network."""
     local = Path(name).expanduser()
     if local.exists():
         return is_complete(local)
     repo, revision = split_revision(name)
+    # Ask about the same files resolve() downloads: huggingface_hub 2.x reports a
+    # snapshot as incomplete if files outside these patterns (README etc.) are missing.
+    patterns = ALLOW_PATTERNS + (["*.py"] if allow_code else [])
     try:
-        return is_complete(Path(snapshot_download(repo, revision=revision, local_files_only=True)))
+        return is_complete(
+            Path(snapshot_download(repo, revision=revision, allow_patterns=patterns, local_files_only=True))
+        )
     except (LocalEntryNotFoundError, FileNotFoundError):
         return False
 

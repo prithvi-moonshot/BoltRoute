@@ -6,7 +6,7 @@ import pytest
 from huggingface_hub.errors import LocalEntryNotFoundError
 
 import boltroute.fetch as fetch
-from boltroute.fetch import ModelCodeError, code_override, is_complete, resolve, split_revision
+from boltroute.fetch import ModelCodeError, code_override, is_cached, is_complete, resolve, split_revision
 
 
 def make_model(path, config=None, shards=("model.safetensors",), index=False):
@@ -89,3 +89,18 @@ def test_model_code_is_refused_by_default(tmp_path):
 
 def test_override_disables_model_file_for_normal_models(tmp_path):
     assert code_override(make_model(tmp_path / "m")) == {"model_file": None}
+
+
+def test_is_cached_asks_about_the_files_boltroute_downloads(tmp_path, monkeypatch):
+    # huggingface_hub 2.x calls a partial snapshot incomplete unless the check is
+    # limited to the same patterns used to download it.
+    hub = FakeHub(cached=make_model(tmp_path / "cache"))
+    monkeypatch.setattr(fetch, "snapshot_download", hub)
+    assert is_cached("org/m@abc")
+    call = hub.calls[0]
+    assert call["offline"] and call["revision"] == "abc" and call["patterns"] and "*.py" not in call["patterns"]
+
+
+def test_is_cached_false_when_missing(monkeypatch):
+    monkeypatch.setattr(fetch, "snapshot_download", FakeHub(cached=None))
+    assert not is_cached("org/m")
