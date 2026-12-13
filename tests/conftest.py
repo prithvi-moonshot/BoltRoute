@@ -56,7 +56,7 @@ def fake_mlx(monkeypatch):
         loads = []
         tokenizers = []
 
-    def fake_load(name):
+    def fake_load(name, **kwargs):
         Control.loads.append(name)
         tok = FakeTokenizer(chat_template="tmpl")
         Control.tokenizers.append(tok)
@@ -65,6 +65,8 @@ def fake_mlx(monkeypatch):
     def fake_generate(model, tokenizer, prompt, **kwargs):
         return f"{model.name}::{prompt}"
 
+    monkeypatch.setattr(models, "resolve", lambda name, allow_code=False: name)
+    monkeypatch.setattr(models, "code_override", lambda path, allow_code=False: {"model_file": None})
     monkeypatch.setattr(models, "load", fake_load)
     monkeypatch.setattr(models, "_free_memory", lambda: None)
     monkeypatch.setattr(router, "embed", fake_embed)

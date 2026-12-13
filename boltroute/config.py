@@ -2,22 +2,42 @@
 # SPDX-License-Identifier: Apache-2.0
 """Configuration for BoltRoute.
 
-Every value can be overridden with an environment variable. Model values are
-Hugging Face repo IDs (downloaded by mlx-lm on first use) or local paths.
-The defaults are 4-bit MLX conversions of Qwen2.5 models, all Apache-2.0.
+Every value can be overridden with an environment variable. A model value is a
+local folder path, a Hugging Face repo ID, or `repo@revision` to pin an exact
+commit. Models download on first use and load from the local cache afterwards.
+
+The defaults are 4-bit MLX conversions of Qwen2.5 models (all Apache-2.0),
+pinned to the commits BoltRoute was tested with, so an upstream change never
+reaches you without a BoltRoute release.
 """
 import os
 
 # Small model that classifies each query. Stays loaded.
-ROUTER_MODEL = os.getenv("BOLTROUTE_ROUTER_MODEL", "mlx-community/Qwen2.5-0.5B-Instruct-4bit")
+ROUTER_MODEL = os.getenv(
+    "BOLTROUTE_ROUTER_MODEL",
+    "mlx-community/Qwen2.5-0.5B-Instruct-4bit@a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3",
+)
 
 # Expert models, loaded only when a query is routed to them.
-DEFAULT_MODEL = os.getenv("BOLTROUTE_DEFAULT_MODEL", "mlx-community/Qwen2.5-1.5B-Instruct-4bit")
-CODER_MODEL = os.getenv("BOLTROUTE_CODER_MODEL", "mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit")
-MATH_MODEL = os.getenv("BOLTROUTE_MATH_MODEL", "mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit")
+DEFAULT_MODEL = os.getenv(
+    "BOLTROUTE_DEFAULT_MODEL",
+    "mlx-community/Qwen2.5-1.5B-Instruct-4bit@8b403126fc14f14cfc99bb4cfa72ecbc129ea677",
+)
+CODER_MODEL = os.getenv(
+    "BOLTROUTE_CODER_MODEL",
+    "mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit@b3252a2f97102b1fb1571fec2c9b27219a8536be",
+)
+MATH_MODEL = os.getenv(
+    "BOLTROUTE_MATH_MODEL",
+    "mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit@ab004e134e47042c3db99d1721371626b520ac73",
+)
 
 # How many expert models may stay in memory at once (the router is not counted).
 MAX_LOADED_EXPERTS = int(os.getenv("BOLTROUTE_MAX_LOADED_EXPERTS", "1"))
 
 # Maximum tokens an expert generates per answer.
 MAX_TOKENS = int(os.getenv("BOLTROUTE_MAX_TOKENS", "512"))
+
+# Allow models to run Python code shipped in their repo. Off by default: only
+# turn it on for a model you trust.
+ALLOW_MODEL_CODE = os.getenv("BOLTROUTE_ALLOW_MODEL_CODE") == "1"

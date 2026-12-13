@@ -6,11 +6,16 @@ from typing import Any, Dict, List, Tuple
 
 from mlx_lm import load
 
+from . import config
+from .fetch import code_override, resolve
+
 ModelPair = Tuple[Any, Any]  # (model, tokenizer)
 
 
 def _load(name: str) -> ModelPair:
-    model, tokenizer = load(name)
+    allow_code = config.ALLOW_MODEL_CODE
+    path = resolve(name, allow_code=allow_code)
+    model, tokenizer = load(str(path), model_config=code_override(path, allow_code=allow_code))
     # Some MLX conversions stop only on <|endoftext|> while the chat template ends
     # each turn with the tokenizer's own eos token (e.g. <|im_end|>). Register it
     # as a stop token so the marker never leaks into answers.
