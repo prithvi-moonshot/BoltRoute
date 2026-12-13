@@ -24,6 +24,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 from . import __version__, config
 from .experts import Expert, default_experts, ready_expert
+from .feedback import FeedbackStore
 from .models import ModelPool
 from .net import is_loopback
 from .router import Router
@@ -144,12 +145,13 @@ class App:
             "data": [{"id": i, "object": "model", "created": now, "owned_by": "boltroute"} for i in ids],
         }
 
-    def pick_expert(self, model: str, messages) -> Tuple[Expert, Optional[Dict[str, float]]]:
+    def pick_expert(self, model: str, messages) -> Tuple[Expert, Optional[dict]]:
+        """Returns (expert, routing) where routing is {"scores", "decided_by"} for "auto", else None."""
         if model == "auto":
             last_user = next(m["content"] for m in reversed(messages) if m["role"] == "user")
-            scores = self.router.scores(last_user)
-            intent = max(scores, key=scores.get)
-            return self.experts.get(intent, self.experts["default"]), scores
+            route = self.router.route(last_user)
+            routing = {"scores": route.scores, "decided_by": route.decided_by}
+            return self.experts.get(route.intent, self.experts["default"]), routing
         if model in self.experts:
             return self.experts[model], None
         choices = ", ".join(["auto"] + sorted(self.experts))
@@ -181,6 +183,15 @@ class App:
 
     def status(self) -> dict:
         return self.router.pool.status()
+
+    def feedback(self, body: dict) -> dict:
+        message, intent = body.get("message"), body.get("intent")
+        if not isinstance(message, str) or not message.strip():
+            raise APIError(400, "'message' must be a non-empty string.")
+        if intent not in self.router.intents:
+            raise APIError(400, f"'intent' must be one of: {', '.join(self.router.intents)}.")
+        self.router.learn(message, intent)
+        return {"stored": True, "intent": intent}
 
     def run(self, expert: Expert, scores, messages, params, stops, fallback=None) -> Iterator[Tuple[str, Optional[dict]]]:
         """Yields (text, None) pieces, then ("", info) once with the result details.
@@ -287,7 +298,12 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
         def do_POST(self):
             try:
                 self.guard()
-                if self.path.split("?")[0].rstrip("/") != "/v1/chat/completions":
+                path = self.path.split("?")[0].rstrip("/")
+                if path == "/v1/boltroute/feedback":
+                    body = self.read_json()
+                    with app.lock:
+                        return self.send_json(200, app.feedback(body))
+                if path != "/v1/chat/completions":
                     raise APIError(404, "Not found.", "not_found")
                 body = self.read_json()
                 prepared = app.prepare(body)
@@ -384,7 +400,12 @@ def route_headers(info: dict) -> dict:
 
 
 def boltroute_field(info: dict) -> dict:
-    field = {"intent": info["intent"], "scores": info["scores"]}
+    routing = info["scores"]  # {"scores", "decided_by"} when routed by "auto", else None
+    field = {
+        "intent": info["intent"],
+        "scores": routing["scores"] if routing else None,
+        "decided_by": routing["decided_by"] if routing else "requested",
+    }
     if info.get("fallback"):
         field["fallback"] = info["fallback"]
     return field
@@ -412,7 +433,7 @@ def serve(host: str = "127.0.0.1", port: int = 8484, api_key: Optional[str] = No
     check_bind(host, api_key)
     print("Loading router...", flush=True)
     pool = ModelPool(max_loaded=config.MAX_LOADED_EXPERTS)
-    app = App(Router(pool), default_experts(pool))
+    app = App(Router(pool, feedback=FeedbackStore()), default_experts(pool))
     httpd = build_server(app, host, port, api_key)
     shown = f"[{host}]" if ":" in host else host
     print(f"BoltRoute {__version__} serving an OpenAI-compatible API at http://{shown}:{httpd.server_port}/v1")

@@ -50,16 +50,18 @@ def test_bundled_data_is_sane():
 
 
 def test_routing_accuracy_and_misses():
+    from boltroute.router import Route
+
     class Router:
-        def classify(self, text):
-            return "coding" if "code" in text else "default"
+        def route(self, text):
+            return Route("coding" if "code" in text else "default", {}, "examples")
 
     cases = [("write code", "coding", "clear"), ("hello", "default", "clear"), ("2+2", "math", "ambiguous")]
     r = bench.bench_routing(Router(), cases)
     assert (r["correct"], r["total"], r["accuracy"]) == (2, 3, 0.667)
     assert r["by_kind"] == {"clear": {"correct": 2, "total": 2}, "ambiguous": {"correct": 0, "total": 1}}
     assert r["misses"] == [{"message": "2+2", "expected": "math", "got": "default"}]
-    assert r["median_ms"] is not None
+    assert r["median_ms"] is not None and r["decided_by"] == {"examples": 3}
 
 
 def test_run_measures_downloaded_models_and_skips_the_rest(fake_bench):

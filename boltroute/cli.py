@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from . import __version__, config
 from .experts import default_experts, ready_expert
+from .feedback import FeedbackStore
 from .governor import GIB
 from .memory import Memory
 from .models import ModelPool
@@ -18,6 +19,8 @@ HELP = """Commands:
   /del key          delete a saved fact
   /mem              show saved facts
   /models           show loaded models and your Mac's memory
+  /wrong intent     the last message should have gone to this intent (coding, math, default);
+                    BoltRoute remembers and routes similar messages that way
   /exit             quit"""
 
 
@@ -39,12 +42,30 @@ def main(argv: Optional[List[str]] = None) -> None:
     bench_p.add_argument("--download", action="store_true",
                          help="download models that aren't on disk yet (otherwise they're skipped)")
     sub.add_parser("models", help="list models you can use from MLX, Ollama and LM Studio")
+    fb = sub.add_parser("feedback", help="see, add or clear your routing corrections")
+    fb_sub = fb.add_subparsers(dest="action", required=True)
+    fb_sub.add_parser("list", help="show your corrections")
+    fb_add = fb_sub.add_parser("add", help="route messages like MESSAGE to INTENT")
+    fb_add.add_argument("message")
+    fb_add.add_argument("intent", choices=["coding", "math", "default"])
+    fb_sub.add_parser("clear", help="delete all corrections")
     args = parser.parse_args(argv)
 
     if args.command == "serve":
         from .server import serve
 
         serve(host=args.host, port=args.port, api_key=args.api_key)
+    elif args.command == "feedback":
+        store = FeedbackStore()
+        if args.action == "list":
+            entries = store.load()
+            print("\n".join(f"{intent:<8} {message}" for message, intent in entries) or "no corrections yet")
+            print(f"({len(entries)} stored in {store.path})")
+        elif args.action == "add":
+            store.add(args.message, args.intent)
+            print(f"noted: messages like that will go to {args.intent}")
+        else:
+            print(f"deleted {store.clear()} corrections")
     elif args.command == "models":
         from .catalog import report
 
@@ -60,9 +81,10 @@ def main(argv: Optional[List[str]] = None) -> None:
 def repl() -> None:
     print("BoltRoute REPL (type /help for commands). Models download on first use.")
     pool = ModelPool(max_loaded=config.MAX_LOADED_EXPERTS)
-    router = Router(pool)
+    router = Router(pool, feedback=FeedbackStore())
     experts = default_experts(pool)
     mem = Memory()
+    state = {"last": None}
 
     while True:
         try:
@@ -73,17 +95,20 @@ def repl() -> None:
         if not text:
             continue
         if text.startswith("/"):
-            if not handle_command(text, mem, pool):
+            if not handle_command(text, mem, pool, router, state):
                 break
             continue
-        intent = router.classify(text)
+        route = router.route(text)
+        intent = route.intent
+        state["last"] = text
         expert, fallback = ready_expert(experts.get(intent, experts["default"]), experts, router.model_name)
         if fallback:
             print(f"({fallback['reason']}: answering with {expert.model_name.split('@')[0]} instead. {fallback['detail']})")
-        print(f"[{intent}] {expert.generate(text, mem)}")
+        note = {"feedback": " (from your corrections)", "low-confidence": " (unsure, using the general model)"}.get(route.decided_by, "")
+        print(f"[{intent}{note}] {expert.generate(text, mem)}")
 
 
-def handle_command(text: str, mem: Memory, pool: ModelPool) -> bool:
+def handle_command(text: str, mem: Memory, pool: ModelPool, router=None, state=None) -> bool:
     """Run a slash command. Returns False when the REPL should exit."""
     parts = text.split(maxsplit=2)
     cmd = parts[0]
@@ -109,6 +134,17 @@ def handle_command(text: str, mem: Memory, pool: ModelPool) -> bool:
             tag = " (router, always loaded)" if m["pinned"] else ""
             print(f"{m['model'].split('@')[0]}  ~{m['estimated_bytes'] / GIB:.1f} GB{tag}")
         print("Mac: " + pool.governor.snapshot().describe())
+    elif cmd == "/wrong" and router is not None:
+        if len(parts) != 2:
+            print(f"usage: /wrong <intent>  (one of: {', '.join(router.intents)})")
+        elif not (state or {}).get("last"):
+            print("nothing to correct yet")
+        else:
+            try:
+                router.learn(state["last"], parts[1])
+                print(f"noted: messages like that will go to {parts[1]}")
+            except ValueError as e:
+                print(e)
     elif cmd == "/exit":
         return False
     else:

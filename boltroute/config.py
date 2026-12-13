@@ -43,6 +43,13 @@ MIN_FREE_GB = float(os.getenv("BOLTROUTE_MIN_FREE_GB", "2"))
 # Maximum tokens an expert generates per answer.
 MAX_TOKENS = int(os.getenv("BOLTROUTE_MAX_TOKENS", "512"))
 
+# Messages whose closest intent scores below this are unlike every routing
+# example (e.g. "lol", "double it") and go to the general model.
+MIN_ROUTE_SCORE = float(os.getenv("BOLTROUTE_MIN_ROUTE_SCORE", "0.4"))
+
+# Where your routing corrections are kept (on this Mac only).
+FEEDBACK_FILE = os.getenv("BOLTROUTE_FEEDBACK_FILE", "~/.boltroute/feedback.jsonl")
+
 # Ollama and LM Studio, for experts named "ollama:<model>" or "lmstudio:<model>".
 # Must be on this Mac (localhost); BoltRoute refuses other addresses.
 OLLAMA_URL = os.getenv("BOLTROUTE_OLLAMA_URL", "http://127.0.0.1:11434")

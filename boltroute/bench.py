@@ -82,10 +82,13 @@ def _ms(seconds: float) -> float:
 def bench_routing(router: Router, cases=ROUTING_CASES) -> dict:
     times, misses = [], []
     by_kind: Dict[str, Counter] = {}
+    decided_by: Counter = Counter()
     for text, expected, kind in cases:
         start = time.perf_counter()
-        got = router.classify(text)
+        route = router.route(text)
         times.append(time.perf_counter() - start)
+        got = route.intent
+        decided_by[route.decided_by] += 1
         tally = by_kind.setdefault(kind, Counter())
         tally["total"] += 1
         if got == expected:
@@ -102,6 +105,7 @@ def bench_routing(router: Router, cases=ROUTING_CASES) -> dict:
         "median_ms": _ms(statistics.median(times)) if times else None,
         "p95_ms": _ms(times[min(len(times) - 1, int(len(times) * 0.95))]) if times else None,
         "misses": misses,
+        "decided_by": dict(decided_by),
     }
 
 
@@ -223,7 +227,7 @@ def run(download: bool = False, max_tokens: int = 128, log: Callable[[str], None
     pool = ModelPool(max_loaded=1)
     log("Routing...")
     start = time.perf_counter()
-    router = Router(pool)
+    router = Router(pool)  # built-in examples only: your corrections would make results incomparable
     router_ready_s = time.perf_counter() - start
     result["routing"] = bench_routing(router)
     result["routing"]["router_ready_s"] = round(router_ready_s, 2)
@@ -263,7 +267,9 @@ def format_report(r: dict) -> str:
         "",
         f"Routing: {rt['correct']}/{rt['total']} correct ("
         + ", ".join(f"{k} {v['correct']}/{v['total']}" for k, v in rt["by_kind"].items())
-        + f"), median {rt['median_ms']} ms, p95 {rt['p95_ms']} ms; router ready in {rt['router_ready_s']} s",
+        + f"), median {rt['median_ms']} ms, p95 {rt['p95_ms']} ms; router ready in {rt['router_ready_s']} s"
+        + (f"; {rt['decided_by']['low-confidence']} sent to the general model as low-confidence"
+           if rt.get("decided_by", {}).get("low-confidence") else ""),
         "",
         f"{'Expert':<9}{'Model':<34}{'Load':>7}{'Memory':>9}{'1st token':>11}{'Gen tok/s':>11}{'Peak':>8}",
     ]
