@@ -1,55 +1,59 @@
 # Copyright 2026 Prithvi Rana
 # SPDX-License-Identifier: Apache-2.0
-"""Router that classifies a query's intent."""
-from typing import Literal, Optional
+"""Router that classifies a query's intent.
 
-from mlx_lm import generate
+The router does not generate text. It embeds the query with the resident router
+model (mean of its final hidden states) and picks the intent whose labeled
+examples are closest on average (cosine similarity to each intent's centroid).
+"""
+from typing import Dict, Iterable, Optional, Tuple
+
+import mlx.core as mx
 
 from . import config
-from .models import ModelPool, format_chat
+from .examples import EXAMPLES
+from .models import ModelPool
 
-Intent = Literal["coding", "math", "default"]
-INTENTS = ("coding", "math", "default")
+MAX_EMBED_TOKENS = 512
 
-_SYSTEM = (
-    "Classify the user's message. Reply with exactly one word: "
-    "coding (writing or fixing code), math (calculation or math problems), "
-    "or default (anything else)."
-)
 
-_CODING_WORDS = ("code", "program", "python", "javascript", "function", "bug", "compile")
-_MATH_WORDS = ("math", "calculate", "sum", "integral", "equation", "solve", "derivative")
+def embed(model, tokenizer, text: str) -> mx.array:
+    """Unit-length embedding of `text`: mean of the model's final hidden states."""
+    ids = tokenizer.encode(text, add_special_tokens=False)[:MAX_EMBED_TOKENS] or [0]
+    hidden = model.model(mx.array([ids]))[0]
+    vec = hidden.mean(axis=0)
+    return vec / mx.linalg.norm(vec)
 
 
 class Router:
-    def __init__(self, pool: ModelPool, model_name: Optional[str] = None):
+    def __init__(
+        self,
+        pool: ModelPool,
+        model_name: Optional[str] = None,
+        examples: Iterable[Tuple[str, str]] = EXAMPLES,
+    ):
         self.pool = pool
         self.model_name = model_name or config.ROUTER_MODEL
         # The router stays in memory for the whole session.
-        self.pool.get(self.model_name, pin=True)
-
-    def classify(self, query: str) -> Intent:
-        """Return the intent for a query: coding, math or default.
-
-        Uses the router model first; if its answer is not one of the intents,
-        falls back to keyword rules.
-        """
         model, tokenizer = self.pool.get(self.model_name, pin=True)
-        prompt = format_chat(
-            tokenizer,
-            [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": query}],
-        )
-        answer = generate(model, tokenizer, prompt=prompt, max_tokens=4).strip().lower()
-        for intent in INTENTS:
-            if answer.startswith(intent):
-                return intent  # type: ignore[return-value]
-        return keyword_intent(query)
 
+        by_intent: Dict[str, list] = {}
+        for text, intent in examples:
+            by_intent.setdefault(intent, []).append(embed(model, tokenizer, text))
+        if not by_intent:
+            raise ValueError("Router needs at least one labeled example")
+        self.intents = sorted(by_intent)
+        centroids = mx.stack([mx.stack(v).mean(axis=0) for v in (by_intent[i] for i in self.intents)])
+        self._centroids = centroids / mx.linalg.norm(centroids, axis=1, keepdims=True)
+        mx.eval(self._centroids)
 
-def keyword_intent(query: str) -> Intent:
-    text = query.lower()
-    if any(word in text for word in _CODING_WORDS):
-        return "coding"
-    if any(word in text for word in _MATH_WORDS):
-        return "math"
-    return "default"
+    def scores(self, query: str) -> Dict[str, float]:
+        """Cosine similarity of the query to each intent."""
+        model, tokenizer = self.pool.get(self.model_name, pin=True)
+        sims = (self._centroids @ embed(model, tokenizer, query)).tolist()
+        return dict(zip(self.intents, sims))
+
+    def classify(self, query: str) -> str:
+        """Return the intent closest to the query (by default: coding, math or default)."""
+        scores = self.scores(query)
+        return max(scores, key=scores.get)

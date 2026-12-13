@@ -9,6 +9,20 @@ from mlx_lm import load
 ModelPair = Tuple[Any, Any]  # (model, tokenizer)
 
 
+def _load(name: str) -> ModelPair:
+    model, tokenizer = load(name)
+    # Some MLX conversions stop only on <|endoftext|> while the chat template ends
+    # each turn with the tokenizer's own eos token (e.g. <|im_end|>). Register it
+    # as a stop token so the marker never leaks into answers.
+    eos = getattr(tokenizer, "eos_token", None)
+    if eos and hasattr(tokenizer, "add_eos_token"):
+        try:
+            tokenizer.add_eos_token(eos)
+        except ValueError:
+            pass
+    return model, tokenizer
+
+
 def _free_memory() -> None:
     """Return freed buffers to the system after a model is dropped."""
     try:
@@ -40,7 +54,7 @@ class ModelPool:
         if name in self._loaded:
             pair = self._loaded.pop(name)
         else:
-            pair = load(name)
+            pair = _load(name)
         if pin:
             self._pinned[name] = pair
             return pair

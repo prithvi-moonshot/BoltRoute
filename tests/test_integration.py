@@ -5,24 +5,29 @@ from boltroute.experts import default_experts
 from boltroute.memory import Memory
 from boltroute.models import ModelPool
 from boltroute.router import Router
+from tests.conftest import SMALL_EXAMPLES
 
 
 def test_pipeline_loads_only_the_chosen_expert(fake_mlx):
     pool = ModelPool(max_loaded=1)
-    router = Router(pool)
+    router = Router(pool, examples=SMALL_EXAMPLES)
     experts = default_experts(pool)
     assert fake_mlx.loads == [config.ROUTER_MODEL]
 
-    fake_mlx.router_reply = "coding"
-    intent = router.classify("write a function")
-    reply = experts[intent].generate("write a function", Memory())
+    query = "write a python function"
+    reply = experts[router.classify(query)].generate(query, Memory())
     assert reply.startswith(config.CODER_MODEL + "::")
     assert pool.loaded() == [config.ROUTER_MODEL, config.CODER_MODEL]
 
-    fake_mlx.router_reply = "math"
-    experts[router.classify("2+2")].generate("2+2", Memory())
+    query = "solve this equation"
+    experts[router.classify(query)].generate(query, Memory())
     # max_loaded=1: the coder was evicted to make room for the math expert.
     assert pool.loaded() == [config.ROUTER_MODEL, config.MATH_MODEL]
+
+
+def test_router_builds_from_builtin_examples(fake_mlx):
+    router = Router(ModelPool())
+    assert router.intents == ["coding", "default", "math"]
 
 
 def test_saved_facts_reach_the_prompt(fake_mlx):

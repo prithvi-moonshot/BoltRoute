@@ -31,6 +31,11 @@ def test_pinned_models_are_never_evicted(fake_mlx):
     assert pool.loaded() == ["router", "y"]
 
 
+def test_registers_tokenizer_eos_as_stop_token(fake_mlx):
+    ModelPool().get("a")
+    assert "<eot>" in fake_mlx.tokenizers[0].eos_token_ids
+
+
 def test_rejects_zero_capacity():
     with pytest.raises(ValueError):
         ModelPool(max_loaded=0)
