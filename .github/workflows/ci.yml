@@ -7,8 +7,8 @@ on:
 
 jobs:
   test:
-    # MLX needs Apple Silicon; macos-14 runners are arm64.
-    runs-on: macos-14
+    # MLX needs Apple Silicon; macos-latest runners are arm64.
+    runs-on: macos-latest
     strategy:
       matrix:
         python-version: ["3.11", "3.12"]
