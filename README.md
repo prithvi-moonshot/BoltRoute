@@ -6,7 +6,7 @@ BoltRoute sends each query to the small local model best suited to it. A tiny ro
 
 Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
 
-> **Status: early prototype (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`), the memory governor and `boltroute bench` work today. See the [roadmap](#roadmap) for what's next.
+> **Status: early prototype (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`), the memory governor, `boltroute bench`, and Ollama and LM Studio backends work today. See the [roadmap](#roadmap) for what's next.
 
 ---
 
@@ -109,7 +109,7 @@ In other apps, set the base URL to `http://127.0.0.1:8484/v1` and the model to `
 
 **Supported request fields:** `messages` (text only), `model`, `stream`, `stream_options.include_usage`, `max_tokens` / `max_completion_tokens`, `temperature` (default 0), `top_p`, `stop`.
 
-**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent and the router's scores. The router reads the last user message. If memory was too tight for the chosen expert, the response also has `X-BoltRoute-Fallback: low-memory` and the reason in `boltroute.fallback`.
+**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent and the router's scores. The router reads the last user message. If the chosen expert couldn't answer (memory too tight, or Ollama or LM Studio unavailable), the response also has an `X-BoltRoute-Fallback` header with the reason and the details in `boltroute.fallback`.
 
 **Speed (M4, 16 GB):** the first words of a streamed answer arrive in about 0.1 s once the expert is loaded. The first request to an expert also loads it, which takes about 1–2 s for a 1.5B model.
 
@@ -127,6 +127,25 @@ Requests are answered one at a time (MLX can't safely run two generations at onc
 - **Web pages can't use it.** Requests must address `localhost` (blocks DNS-rebinding attacks) and be sent as `application/json`, and the server grants no cross-origin (CORS) access. So a website you visit can't make your local models generate anything or read their answers.
 - **Limits.** Request bodies are capped at 1 MB and answers at 8,192 tokens.
 - **No conversation logging.** The server logs one line per request (method, path, status) and never the messages or answers.
+
+## Use models from Ollama or LM Studio
+
+Already have models in [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai)? Point an expert at one instead of downloading again:
+
+```bash
+boltroute models    # lists what you have, with the exact name to use
+BOLTROUTE_CODER_MODEL=ollama:qwen2.5-coder:1.5b \
+BOLTROUTE_DEFAULT_MODEL=lmstudio:qwen2.5-7b-instruct \
+boltroute serve
+```
+
+Name a model `ollama:<model>` or `lmstudio:<model key>`; anything else is an MLX model BoltRoute runs itself. You can mix all three. The router itself always runs on MLX (a 0.3 GB model, downloaded once).
+
+- **Local only.** BoltRoute only talks to Ollama and LM Studio on this Mac (`localhost`), and refuses Ollama's cloud models (names like `gemma4:cloud`), which run on Ollama's servers.
+- **Memory.** Before asking for a model the app hasn't loaded yet, BoltRoute runs the memory governor using the model's size on disk, and unloads its own MLX experts if that makes room. The app then loads and manages the model itself.
+- **If the app isn't running, or the model isn't there,** an already-loaded model answers, and the response says why (`X-BoltRoute-Fallback: backend-unavailable`, `model-missing`, `not-local` or `low-memory`).
+- **Settings:** `BOLTROUTE_OLLAMA_URL` (default `http://127.0.0.1:11434`), `BOLTROUTE_LMSTUDIO_URL` (default `http://127.0.0.1:1234`), and `BOLTROUTE_LMSTUDIO_API_KEY` if you turned on LM Studio's API token.
+- `boltroute bench` times Ollama and LM Studio experts too: load (the first request), time to first token and speed. Memory is managed by the app, so it isn't measured.
 
 ## Memory governor
 
@@ -233,7 +252,6 @@ The tests replace MLX with fakes, so they run in about a second and need no mode
 
 ## Roadmap
 
-- **Use models you already have**: Ollama and LM Studio as backends.
 - **Smarter routing**: send low-confidence messages to the general model, and learn from your feedback.
 - **Fuller benchmark**: answer quality and energy in `boltroute bench`, and a place to compare results across Macs.
 
