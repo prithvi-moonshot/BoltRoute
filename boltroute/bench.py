@@ -187,13 +187,16 @@ def bench_model(pool: ModelPool, expert: Expert, prompts: List[str], max_tokens:
     }
 
 
-def bench_auto(router: Router, experts: Dict[str, Expert], max_tokens: int) -> dict:
+def bench_auto(router: Router, experts: Dict[str, Expert], max_tokens: int, result_models: Optional[dict] = None) -> dict:
     """Message -> routing -> first token, with the chosen expert already loaded."""
     results = []
+    result_models = result_models or {}
     for intent, prompts in SPEED_PROMPTS.items():
         expert = experts[intent]
-        if not expert.pool.is_loaded(expert.model_name):
-            continue
+        if not expert.external and not expert.pool.is_loaded(expert.model_name):
+            continue  # MLX expert that wasn't measured (e.g. not downloaded)
+        if expert.external and "load_s" not in result_models.get(intent, {}):
+            continue  # Ollama / LM Studio expert that was skipped
         text = prompts[0]
         start = time.perf_counter()
         chosen = experts.get(router.classify(text), experts["default"])
@@ -242,7 +245,7 @@ def run(download: bool = False, max_tokens: int = 128, log: Callable[[str], None
         measured_names[name] = intent
 
     # Leave the last measured expert loaded and time the full auto path for it.
-    result["auto"] = bench_auto(router, experts, max_tokens)
+    result["auto"] = bench_auto(router, experts, max_tokens, result["models"])
     return result
 
 

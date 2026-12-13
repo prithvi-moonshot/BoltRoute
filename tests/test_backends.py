@@ -234,3 +234,19 @@ def test_server_routes_to_ollama_end_to_end(apps, fake_mlx, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_bench_auto_times_measured_external_expert(apps, fake_mlx, monkeypatch):
+    import boltroute.bench as bench
+    from boltroute.experts import default_experts
+    from boltroute.models import ModelPool
+    from boltroute.router import Router
+    from tests.conftest import SMALL_EXAMPLES
+
+    monkeypatch.setattr(config, "CODER_MODEL", "ollama:qwen2.5-coder:1.5b")
+    pool = ModelPool()
+    experts = default_experts(pool)
+    router = Router(pool, examples=SMALL_EXAMPLES + [("write a python function that checks a palindrome", "coding")])
+    measured = {"coding": {"load_s": 1.0}, "math": {"skipped": "x"}, "default": {"skipped": "x"}}
+    runs = bench.bench_auto(router, experts, 8, measured)["runs"]
+    assert [r["intent"] for r in runs] == ["coding"] and runs[0]["first_token_ms"] >= 0
