@@ -13,6 +13,10 @@ boltroute init      # picks models that fit your Mac, asks before downloading
 boltroute serve     # point any OpenAI-compatible app at http://127.0.0.1:8484/v1, model "auto"
 ```
 
+![BoltRoute routing a coding, a math and a general question to different experts, learning from a correction, and reporting the Mac's memory](docs/demo.gif)
+
+<sub>Recorded live on an M4 Mac with 16 GB under memory pressure, with no edits. The script is in [`docs/demo.tape`](docs/demo.tape).</sub>
+
 ## Why BoltRoute
 
 - **It picks the model for you.** Each message goes to a coding, math or general expert in about 6 ms. When it picks wrong, `/wrong default` teaches it.
