@@ -33,12 +33,21 @@ def main(argv: Optional[List[str]] = None) -> None:
                          help="port to listen on (default 8484)")
     serve_p.add_argument("--api-key", default=os.getenv("BOLTROUTE_API_KEY"),
                          help="require this key as 'Authorization: Bearer <key>' (required off localhost)")
+    bench_p = sub.add_parser("bench", help="measure routing, load time, speed and memory on this Mac")
+    bench_p.add_argument("--json", metavar="PATH", help="also save full results as JSON")
+    bench_p.add_argument("--max-tokens", type=int, default=128, help="tokens per timed answer (default 128)")
+    bench_p.add_argument("--download", action="store_true",
+                         help="download models that aren't on disk yet (otherwise they're skipped)")
     args = parser.parse_args(argv)
 
     if args.command == "serve":
         from .server import serve
 
         serve(host=args.host, port=args.port, api_key=args.api_key)
+    elif args.command == "bench":
+        from .bench import main as bench_main
+
+        bench_main(download=args.download, max_tokens=args.max_tokens, json_path=args.json)
     else:
         repl()
 

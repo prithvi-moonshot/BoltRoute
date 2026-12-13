@@ -6,7 +6,7 @@ BoltRoute sends each query to the small local model best suited to it. A tiny ro
 
 Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
 
-> **Status: early prototype (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`) and the memory governor work today. See the [roadmap](#roadmap) for what's next.
+> **Status: early prototype (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`), the memory governor and `boltroute bench` work today. See the [roadmap](#roadmap) for what's next.
 
 ---
 
@@ -189,16 +189,37 @@ If you change a model, check its license before using it commercially; model wei
 
 A model you choose without a `@revision` stays at whatever version you first downloaded. To update it, download it again (for example `hf download <repo>`), or pin a newer commit with `repo@revision`.
 
-## Routing accuracy
+## Benchmark
 
-On 50 hand-written test prompts (M4 Mac, 16 GB), the router picked the intended expert for 46:
+`boltroute bench` measures BoltRoute on your own Mac in a few seconds:
 
-| Set | Correct |
-|---|---|
-| Clear-cut prompts | 35 / 35 |
-| Deliberately ambiguous prompts | 11 / 15 |
+```bash
+boltroute bench                      # models you've downloaded
+boltroute bench --json results.json  # also save full results to share
+boltroute bench --download           # download missing models first
+```
 
-The misses all went to `coding`: tech-adjacent questions that aren't programming ("explain how neural networks learn") and very short messages ("lol"). The earlier approach, asking the model to name the intent, got about half right. These prompts were written by the author, so treat the numbers as a sanity check, not a benchmark.
+What it measures:
+
+- **Routing:** accuracy on 50 labeled test messages (35 clear-cut, 15 deliberately ambiguous), kept separate from the router's own examples, plus time per routing decision.
+- **Each downloaded expert:** load time, memory once loaded, time to first token, prompt and generation speed (tokens per second), and peak memory while answering.
+- **The `auto` path:** from a message to the first token, including routing.
+- **Context:** chip, RAM, macOS, MLX versions and memory pressure at the start, since all of these change the numbers.
+
+Not measured yet: answer quality, and energy (reading power on macOS needs admin rights). The saved JSON contains no usernames or file paths.
+
+Results on an M4 Mac with 16 GB (MLX 0.32.5, macOS 26.6.2, with the coding model's files already cached):
+
+```
+Routing: 46/50 correct (clear 35/35, ambiguous 11/15), median 6.4 ms, p95 11.0 ms; router ready in 0.92 s
+
+Expert   Model                                Load   Memory  1st token  Gen tok/s    Peak
+coding   Qwen2.5-Coder-1.5B-Instruct-4bit    0.71s   0.81GB       75ms       94.2  1.31GB
+
+Auto (message to first token, model already loaded): coding 85 ms (routing 8 ms)
+```
+
+The routing misses all went to `coding`: tech-adjacent questions that aren't programming ("explain how neural networks learn") and very short messages ("lol"). The test messages were written by the BoltRoute author, so treat routing accuracy as a sanity check, not a standard benchmark.
 
 To change routing, add examples to [`boltroute/examples.py`](boltroute/examples.py) or pass your own `(text, intent)` pairs to `Router(examples=...)`. New intents work the same way.
 
@@ -214,9 +235,8 @@ The tests replace MLX with fakes, so they run in about a second and need no mode
 
 - **Use models you already have**: Ollama and LM Studio as backends.
 - **Smarter routing**: send low-confidence messages to the general model, and learn from your feedback.
-- **`boltroute bench`**: measure quality, time to first token (including model load), memory and energy on your own Mac.
+- **Fuller benchmark**: answer quality and energy in `boltroute bench`, and a place to compare results across Macs.
 
-No benchmark numbers are published yet. They will come from `boltroute bench`, and you'll be able to reproduce them.
 
 ## License
 

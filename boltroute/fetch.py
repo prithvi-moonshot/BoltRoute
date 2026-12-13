@@ -76,6 +76,18 @@ def resolve(name: str, allow_code: bool = False) -> Path:
     return downloaded
 
 
+def is_cached(name: str) -> bool:
+    """True if the model is already on disk (local folder or complete cached copy). Never uses the network."""
+    local = Path(name).expanduser()
+    if local.exists():
+        return is_complete(local)
+    repo, revision = split_revision(name)
+    try:
+        return is_complete(Path(snapshot_download(repo, revision=revision, local_files_only=True)))
+    except (LocalEntryNotFoundError, FileNotFoundError):
+        return False
+
+
 def code_override(path: Path, allow_code: bool = False) -> Dict:
     """mlx-lm config override that stops it from running Python from the model folder.
 
