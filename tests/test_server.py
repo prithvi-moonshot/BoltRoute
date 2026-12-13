@@ -15,7 +15,7 @@ from boltroute.experts import default_experts
 from boltroute.models import ModelPool
 from boltroute.router import Router
 from boltroute.server import App, StopFilter, build_server, check_bind, host_header_name
-from tests.conftest import SMALL_EXAMPLES
+from tests.conftest import SMALL_EXAMPLES, budget_pool
 
 
 @dataclass
@@ -42,8 +42,8 @@ def server(fake_mlx, monkeypatch):
     monkeypatch.setattr(experts, "make_sampler", lambda **kw: None)
     started = []
 
-    def start(api_key=None):
-        pool = ModelPool()
+    def start(api_key=None, pool=None):
+        pool = pool or ModelPool()
         app = App(Router(pool, examples=SMALL_EXAMPLES), default_experts(pool))
         httpd = build_server(app, "127.0.0.1", 0, api_key)
         threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
@@ -205,3 +205,37 @@ def test_stop_filter_holds_back_partial_matches():
     assert out == "hello " and f.stopped and f.flush() == ""
     g = StopFilter(["XYZ"])
     assert g.feed("abc") + g.feed("XY") + g.feed("q") + g.flush() == "abcXYq"
+
+
+def test_low_memory_falls_back_to_loaded_model(server):
+    sizes = {config.ROUTER_MODEL: 1, config.CODER_MODEL: 50, config.DEFAULT_MODEL: 2}
+    url = server(pool=budget_pool(10, sizes))
+    status, headers, body = call(url, "/v1/chat/completions", chat("write a python function"))
+    data = json.loads(body)
+    assert status == 200
+    assert headers["X-BoltRoute-Intent"] == "coding"
+    assert headers["X-BoltRoute-Fallback"] == "low-memory"
+    assert data["model"] == config.ROUTER_MODEL  # nothing else loaded, so the router's model answers
+    assert data["boltroute"]["fallback"]["reason"] == "low-memory"
+    assert "Not loading" in data["boltroute"]["fallback"]["detail"]
+
+
+def test_streaming_fallback_header(server):
+    sizes = {config.ROUTER_MODEL: 1, config.CODER_MODEL: 50}
+    status, headers, _ = call(server(pool=budget_pool(10, sizes)), "/v1/chat/completions", chat(stream=True))
+    assert status == 200 and headers["X-BoltRoute-Fallback"] == "low-memory"
+
+
+def test_no_fallback_header_when_model_fits(server):
+    _, headers, body = call(server(), "/v1/chat/completions", chat())
+    assert "X-BoltRoute-Fallback" not in headers and "fallback" not in json.loads(body)["boltroute"]
+
+
+def test_status_endpoint(server):
+    url = server()
+    call(url, "/v1/chat/completions", chat())
+    status, _, body = call(url, "/status")
+    data = json.loads(body)
+    assert status == 200
+    assert [m["model"] for m in data["loaded"]] == [config.ROUTER_MODEL, config.CODER_MODEL]
+    assert {"total", "available", "pressure", "swap_used"} <= set(data["memory"])

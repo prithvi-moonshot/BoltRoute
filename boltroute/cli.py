@@ -6,7 +6,8 @@ import os
 from typing import List, Optional
 
 from . import __version__, config
-from .experts import default_experts
+from .experts import default_experts, ready_expert
+from .governor import GIB
 from .memory import Memory
 from .models import ModelPool
 from .router import Router
@@ -16,7 +17,7 @@ HELP = """Commands:
   /edit key value   change a saved fact
   /del key          delete a saved fact
   /mem              show saved facts
-  /models           show which models are in memory
+  /models           show loaded models and your Mac's memory
   /exit             quit"""
 
 
@@ -62,7 +63,9 @@ def repl() -> None:
                 break
             continue
         intent = router.classify(text)
-        expert = experts.get(intent, experts["default"])
+        expert, fallback = ready_expert(experts.get(intent, experts["default"]), experts, router.model_name)
+        if fallback:
+            print(f"(low memory: answering with {expert.model_name.split('@')[0]} instead. {fallback})")
         print(f"[{intent}] {expert.generate(text, mem)}")
 
 
@@ -87,7 +90,11 @@ def handle_command(text: str, mem: Memory, pool: ModelPool) -> bool:
     elif cmd in ("/mem", "/memory"):
         print(mem.get_all())
     elif cmd == "/models":
-        print("\n".join(pool.loaded()) or "none")
+        status = pool.status()
+        for m in status["loaded"]:
+            tag = " (router, always loaded)" if m["pinned"] else ""
+            print(f"{m['model'].split('@')[0]}  ~{m['estimated_bytes'] / GIB:.1f} GB{tag}")
+        print("Mac: " + pool.governor.snapshot().describe())
     elif cmd == "/exit":
         return False
     else:
