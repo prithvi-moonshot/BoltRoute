@@ -6,7 +6,7 @@ BoltRoute sends each query to the small local model best suited to it. A tiny ro
 
 Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
 
-> **Status: early prototype (v0.1).** The terminal chat and the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`) work today. The memory-pressure-aware model manager is next on the [roadmap](#roadmap).
+> **Status: early prototype (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`) and the memory governor work today. See the [roadmap](#roadmap) for what's next.
 
 ---
 
@@ -14,7 +14,8 @@ Everything runs on your machine. The only network traffic is downloading each mo
 
 1. **Router.** The router doesn't generate text. It turns each message into an embedding using `Qwen2.5-0.5B-Instruct` (the average of the model's final hidden states) and picks the intent (`coding`, `math` or `default`) whose [labeled examples](boltroute/examples.py) are closest. This takes about 10 ms per message on an M4. The router model stays in memory.
 2. **Experts.** The chosen expert is loaded on first use. By default only one expert stays in memory at a time; switching to another expert unloads the previous one (least recently used first).
-3. **Memory.** Facts you save with `/add` are included in the expert's prompt for the rest of the session. They are not saved to disk.
+3. **Memory governor.** Before loading a model, BoltRoute checks your Mac's real memory and won't load one that would leave too little free, which is when macOS starts swapping. If a model won't fit, an already-loaded model answers instead. See [Memory governor](#memory-governor).
+4. **Saved facts.** Facts you save with `/add` are included in the expert's prompt for the rest of the session. They are not saved to disk.
 
 | Role | Default model | License |
 |---|---|---|
@@ -104,11 +105,11 @@ print(reply.choices[0].message.content)
 
 In other apps, set the base URL to `http://127.0.0.1:8484/v1` and the model to `auto`. Without `--api-key`, any API key value is accepted.
 
-**Endpoints:** `POST /v1/chat/completions` (streaming supported), `GET /v1/models`, `GET /health`.
+**Endpoints:** `POST /v1/chat/completions` (streaming supported), `GET /v1/models`, `GET /health`, and `GET /status` (loaded models and your Mac's memory).
 
 **Supported request fields:** `messages` (text only), `model`, `stream`, `stream_options.include_usage`, `max_tokens` / `max_completion_tokens`, `temperature` (default 0), `top_p`, `stop`.
 
-**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent and the router's scores. The router reads the last user message.
+**Which expert answered:** every response has `X-BoltRoute-Intent` and `X-BoltRoute-Model` headers, and a `boltroute` field with the intent and the router's scores. The router reads the last user message. If memory was too tight for the chosen expert, the response also has `X-BoltRoute-Fallback: low-memory` and the reason in `boltroute.fallback`.
 
 **Speed (M4, 16 GB):** the first words of a streamed answer arrive in about 0.1 s once the expert is loaded. The first request to an expert also loads it, which takes about 1–2 s for a 1.5B model.
 
@@ -127,6 +128,41 @@ Requests are answered one at a time (MLX can't safely run two generations at onc
 - **Limits.** Request bodies are capped at 1 MB and answers at 8,192 tokens.
 - **No conversation logging.** The server logs one line per request (method, path, status) and never the messages or answers.
 
+## Memory governor
+
+Running several local models on a 16 GB Mac usually ends the same way: one load too many, the Mac starts swapping, and everything freezes. BoltRoute checks before every load.
+
+**What it reads** (no admin rights, no extra software):
+
+- the kernel's memory pressure level (normal, warning or critical)
+- how much memory the kernel considers free (the figure `memory_pressure` reports)
+- swap in use
+- MLX's own memory use, and the GPU's recommended working-set limit
+
+**The rules for loading a model:**
+
+| Memory pressure | Loads a new model only if |
+|---|---|
+| Normal | at least 2 GB stays free afterwards (`BOLTROUTE_MIN_FREE_GB`) |
+| Warning | at least twice that stays free afterwards |
+| Critical | never |
+
+It also never goes past the GPU's working-set limit. A model's memory is estimated from its weight files, rounded up to leave room for answering.
+
+**What happens when it doesn't fit:**
+
+1. If unloading BoltRoute's own models would make enough room, it unloads them, least recently used first, until the new one fits.
+2. If not, it loads nothing and unloads nothing. An already-loaded model answers: the general model if it's loaded, otherwise the most recently used one, otherwise the router's own model, which is always loaded.
+
+The response says this happened (see [API server](#api-server)), and the terminal chat prints a note. `/models` in the terminal chat and `GET /status` on the server show what's loaded and the Mac's current memory:
+
+```
+> /models
+mlx-community/Qwen2.5-0.5B-Instruct-4bit  ~0.5 GB (router, always loaded)
+mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit  ~1.2 GB
+Mac: 5.9 of 16 GB free, pressure warning, swap 6.4 GB, MLX 1.1 GB
+```
+
 ## Configuration
 
 Set these environment variables to change the defaults. A model value can be a local folder, a Hugging Face repo ID, or `repo@revision` to pin an exact commit.
@@ -138,6 +174,7 @@ Set these environment variables to change the defaults. A model value can be a l
 | `BOLTROUTE_CODER_MODEL` | `mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit` (pinned) |
 | `BOLTROUTE_MATH_MODEL` | `mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit` (pinned) |
 | `BOLTROUTE_MAX_LOADED_EXPERTS` | `1` |
+| `BOLTROUTE_MIN_FREE_GB` | `2` (memory to keep free; doubled under warning pressure) |
 | `BOLTROUTE_MAX_TOKENS` | `512` |
 | `BOLTROUTE_ALLOW_MODEL_CODE` | off (set to `1` to allow, see below) |
 
@@ -175,7 +212,6 @@ The tests replace MLX with fakes, so they run in about a second and need no mode
 
 ## Roadmap
 
-- **Memory governor**: read macOS memory pressure and never load a model that would push the Mac into swap.
 - **Use models you already have**: Ollama and LM Studio as backends.
 - **Smarter routing**: send low-confidence messages to the general model, and learn from your feedback.
 - **`boltroute bench`**: measure quality, time to first token (including model load), memory and energy on your own Mac.
