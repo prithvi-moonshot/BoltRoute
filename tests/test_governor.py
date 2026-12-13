@@ -109,7 +109,7 @@ def test_fallback_prefers_loaded_general_model(fake_mlx):
     pool.get("default-model")
     expert, reason = ready_expert(experts["coding"], experts, "router")
     assert expert.name == "coding" and expert.model_name == "default-model"
-    assert "Not loading coding-model" in reason
+    assert reason["reason"] == "low-memory" and "Not loading coding-model" in reason["detail"]
 
 
 def test_fallback_uses_router_model_when_nothing_else_is_loaded(fake_mlx):

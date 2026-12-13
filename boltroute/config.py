@@ -43,6 +43,12 @@ MIN_FREE_GB = float(os.getenv("BOLTROUTE_MIN_FREE_GB", "2"))
 # Maximum tokens an expert generates per answer.
 MAX_TOKENS = int(os.getenv("BOLTROUTE_MAX_TOKENS", "512"))
 
+# Ollama and LM Studio, for experts named "ollama:<model>" or "lmstudio:<model>".
+# Must be on this Mac (localhost); BoltRoute refuses other addresses.
+OLLAMA_URL = os.getenv("BOLTROUTE_OLLAMA_URL", "http://127.0.0.1:11434")
+LMSTUDIO_URL = os.getenv("BOLTROUTE_LMSTUDIO_URL", "http://127.0.0.1:1234")
+LMSTUDIO_API_KEY = os.getenv("BOLTROUTE_LMSTUDIO_API_KEY")
+
 # Allow models to run Python code shipped in their repo. Off by default: only
 # turn it on for a model you trust.
 ALLOW_MODEL_CODE = os.getenv("BOLTROUTE_ALLOW_MODEL_CODE") == "1"
