@@ -1,0 +1,2 @@
+# Include the full test suite in the source package.
+recursive-include tests *.py
