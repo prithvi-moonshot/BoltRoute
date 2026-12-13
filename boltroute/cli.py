@@ -29,6 +29,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("--version", action="version", version=f"boltroute {__version__}")
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("chat", help="interactive chat in the terminal (the default)")
+    init_p = sub.add_parser("init", help="pick models that fit this Mac, download them, save the choice")
+    init_p.add_argument("--pack", choices=["standard", "large"], help="model set (default: recommended for this Mac)")
+    init_p.add_argument("--yes", action="store_true", help="download without asking")
     serve_p = sub.add_parser("serve", help="run an OpenAI-compatible API server")
     serve_p.add_argument("--host", default=os.getenv("BOLTROUTE_HOST", "127.0.0.1"),
                          help="address to listen on (default 127.0.0.1, this Mac only)")
@@ -51,6 +54,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     fb_sub.add_parser("clear", help="delete all corrections")
     args = parser.parse_args(argv)
 
+    if args.command == "init":
+        from .setup import run as init_run
+
+        raise SystemExit(init_run(pack=args.pack, yes=args.yes))
     if args.command == "serve":
         from .server import serve
 

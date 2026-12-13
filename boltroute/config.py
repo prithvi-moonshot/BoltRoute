@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Configuration for BoltRoute.
 
-Every value can be overridden with an environment variable. A model value is a
+Every value can be overridden with an environment variable. Model choices can
+also be saved in ~/.boltroute/config.json by `boltroute init`; environment
+variables win over the file. A model value is a
 local folder path, a Hugging Face repo ID, or `repo@revision` to pin an exact
 commit. Models download on first use and load from the local cache afterwards.
 
@@ -10,25 +12,50 @@ The defaults are 4-bit MLX conversions of Qwen2.5 models (all Apache-2.0),
 pinned to the commits BoltRoute was tested with, so an upstream change never
 reaches you without a BoltRoute release.
 """
+import json
 import os
 
+# Saved settings from `boltroute init`. Environment variables override this file.
+CONFIG_FILE = os.path.expanduser(os.getenv("BOLTROUTE_CONFIG", "~/.boltroute/config.json"))
+
+
+def _load_file() -> dict:
+    try:
+        with open(CONFIG_FILE) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+_FILE = _load_file()
+
+
+def _setting(env: str, key: str, default: str) -> str:
+    return os.getenv(env) or _FILE.get(key) or default
+
+
 # Small model that classifies each query. Stays loaded.
-ROUTER_MODEL = os.getenv(
+ROUTER_MODEL = _setting(
     "BOLTROUTE_ROUTER_MODEL",
+    "router_model",
     "mlx-community/Qwen2.5-0.5B-Instruct-4bit@a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3",
 )
 
 # Expert models, loaded only when a query is routed to them.
-DEFAULT_MODEL = os.getenv(
+DEFAULT_MODEL = _setting(
     "BOLTROUTE_DEFAULT_MODEL",
+    "default_model",
     "mlx-community/Qwen2.5-1.5B-Instruct-4bit@8b403126fc14f14cfc99bb4cfa72ecbc129ea677",
 )
-CODER_MODEL = os.getenv(
+CODER_MODEL = _setting(
     "BOLTROUTE_CODER_MODEL",
+    "coder_model",
     "mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit@b3252a2f97102b1fb1571fec2c9b27219a8536be",
 )
-MATH_MODEL = os.getenv(
+MATH_MODEL = _setting(
     "BOLTROUTE_MATH_MODEL",
+    "math_model",
     "mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit@ab004e134e47042c3db99d1721371626b520ac73",
 )
 
