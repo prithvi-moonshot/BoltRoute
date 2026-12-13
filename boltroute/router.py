@@ -20,7 +20,9 @@ MAX_EMBED_TOKENS = 512
 def embed(model, tokenizer, text: str) -> mx.array:
     """Unit-length embedding of `text`: mean of the model's final hidden states."""
     ids = tokenizer.encode(text, add_special_tokens=False)[:MAX_EMBED_TOKENS] or [0]
-    hidden = model.model(mx.array([ids]))[0]
+    # Work in float32: in the model's float16 the squared norm can overflow to
+    # infinity, which turned some embeddings into all zeros.
+    hidden = model.model(mx.array([ids]))[0].astype(mx.float32)
     vec = hidden.mean(axis=0)
     return vec / mx.linalg.norm(vec)
 
