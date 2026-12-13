@@ -4,7 +4,7 @@
 
 BoltRoute sends each query to the small local model best suited to it. A tiny router model classifies the query, and a specialist model (coding, math, or general) answers it. Specialists load only when they're needed, so several of them can share a 16 GB Mac.
 
-Everything runs on your machine. The only network traffic is downloading model weights from Hugging Face the first time each model is used.
+Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
 
 > **Status: early prototype (v0.1).** The interactive REPL below works today. The OpenAI-compatible server with `model: "auto"` and the memory-pressure-aware model manager are on the [roadmap](#roadmap) and not built yet.
 
@@ -22,6 +22,8 @@ Everything runs on your machine. The only network traffic is downloading model w
 | General | `mlx-community/Qwen2.5-1.5B-Instruct-4bit` | Apache-2.0 |
 | Coding | `mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit` | Apache-2.0 |
 | Math | `mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit` | Apache-2.0 |
+
+Each default is pinned to an exact commit (see [`boltroute/config.py`](boltroute/config.py)), so you get the same files BoltRoute was tested with.
 
 ---
 
@@ -73,18 +75,28 @@ Example output; actual answers depend on the models.
 
 ## Configuration
 
-Set these environment variables to change the defaults. Model values can be Hugging Face repo IDs or local paths.
+Set these environment variables to change the defaults. A model value can be a local folder, a Hugging Face repo ID, or `repo@revision` to pin an exact commit.
 
 | Variable | Default |
 |---|---|
-| `BOLTROUTE_ROUTER_MODEL` | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` |
-| `BOLTROUTE_DEFAULT_MODEL` | `mlx-community/Qwen2.5-1.5B-Instruct-4bit` |
-| `BOLTROUTE_CODER_MODEL` | `mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit` |
-| `BOLTROUTE_MATH_MODEL` | `mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit` |
+| `BOLTROUTE_ROUTER_MODEL` | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` (pinned) |
+| `BOLTROUTE_DEFAULT_MODEL` | `mlx-community/Qwen2.5-1.5B-Instruct-4bit` (pinned) |
+| `BOLTROUTE_CODER_MODEL` | `mlx-community/Qwen2.5-Coder-1.5B-Instruct-4bit` (pinned) |
+| `BOLTROUTE_MATH_MODEL` | `mlx-community/Qwen2.5-Math-1.5B-Instruct-4bit` (pinned) |
 | `BOLTROUTE_MAX_LOADED_EXPERTS` | `1` |
 | `BOLTROUTE_MAX_TOKENS` | `512` |
+| `BOLTROUTE_ALLOW_MODEL_CODE` | off (set to `1` to allow, see below) |
 
 If you change a model, check its license before using it commercially; model weights carry their own terms.
+
+## Security and privacy
+
+- **No network after the first download.** A model already in your Hugging Face cache loads straight from disk; BoltRoute contacts Hugging Face only when a model is missing or its download is incomplete. A local folder path never touches the network. (We test this with all network connections blocked.)
+- **No code from model repos.** `mlx-lm` will run a Python file a model repo names in its `config.json` (`model_file`). BoltRoute refuses such models by default, doesn't download Python files from model repos, and also tells `mlx-lm` to ignore `model_file`, so the file can't run even if the check is bypassed. Only for a model you trust, set `BOLTROUTE_ALLOW_MODEL_CODE=1`.
+- **Pinned defaults.** Because the default models are pinned to commits, a change pushed to those repos can't reach you until a BoltRoute release updates the pin.
+- **Model weights are data.** MLX models use `.safetensors`, a format that holds numbers only and can't run code.
+
+A model you choose without a `@revision` stays at whatever version you first downloaded. To update it, download it again (for example `hf download <repo>`), or pin a newer commit with `repo@revision`.
 
 ## Routing accuracy
 
