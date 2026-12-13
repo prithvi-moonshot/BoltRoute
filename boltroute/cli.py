@@ -38,12 +38,17 @@ def main(argv: Optional[List[str]] = None) -> None:
     bench_p.add_argument("--max-tokens", type=int, default=128, help="tokens per timed answer (default 128)")
     bench_p.add_argument("--download", action="store_true",
                          help="download models that aren't on disk yet (otherwise they're skipped)")
+    sub.add_parser("models", help="list models you can use from MLX, Ollama and LM Studio")
     args = parser.parse_args(argv)
 
     if args.command == "serve":
         from .server import serve
 
         serve(host=args.host, port=args.port, api_key=args.api_key)
+    elif args.command == "models":
+        from .catalog import report
+
+        print(report())
     elif args.command == "bench":
         from .bench import main as bench_main
 
@@ -74,7 +79,7 @@ def repl() -> None:
         intent = router.classify(text)
         expert, fallback = ready_expert(experts.get(intent, experts["default"]), experts, router.model_name)
         if fallback:
-            print(f"(low memory: answering with {expert.model_name.split('@')[0]} instead. {fallback})")
+            print(f"({fallback['reason']}: answering with {expert.model_name.split('@')[0]} instead. {fallback['detail']})")
         print(f"[{intent}] {expert.generate(text, mem)}")
 
 

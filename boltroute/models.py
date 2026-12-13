@@ -94,18 +94,23 @@ class ModelPool:
             self._pinned[name], self._sizes[name] = pair, need
             return pair
 
+        self.make_room(name, need, take_slot=True)
+        pair = _load(path)
+        self._loaded[name], self._sizes[name] = pair, need
+        return pair
+
+    def make_room(self, name: str, need: int, take_slot: bool = False) -> None:
+        """Make sure `need` bytes can load, unloading BoltRoute's own least-recently-used
+        models if that helps. Raises NotEnoughMemory, unloading nothing, if it can't fit.
+        `take_slot` also frees a slot under `max_loaded` (for models this pool will hold)."""
         freeable = sum(self._sizes.get(n, 0) for n in self._loaded)
         decision = self.governor.check(need, freeable)
         if not decision.ok:
             raise NotEnoughMemory(name, need, decision)
-        while len(self._loaded) >= self.max_loaded:
+        while take_slot and len(self._loaded) >= self.max_loaded:
             self._evict_oldest()
         while self._loaded and not self.governor.check(need).ok:
             self._evict_oldest()
-
-        pair = _load(path)
-        self._loaded[name], self._sizes[name] = pair, need
-        return pair
 
     def unload_all(self) -> None:
         """Unload every model except pinned ones (the router)."""

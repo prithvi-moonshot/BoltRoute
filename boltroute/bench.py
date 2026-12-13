@@ -26,7 +26,7 @@ from . import __version__, config
 from .bench_data import ROUTING_CASES, SPEED_PROMPTS
 from .experts import Expert, default_experts
 from .fetch import is_cached
-from .governor import GIB, NotEnoughMemory, read_memory
+from .governor import GIB, ModelUnavailable, NotEnoughMemory, read_memory
 from .models import ModelPool
 from .router import Router
 
@@ -115,19 +115,52 @@ def _answer(expert: Expert, prompt: str, max_tokens: int) -> dict:
             first = time.perf_counter() - start
         last = r
     total = time.perf_counter() - start
+    generated = getattr(last, "generation_tokens", 0)
+    gen_tps = getattr(last, "generation_tps", None)
+    if gen_tps is None:  # Ollama / LM Studio: compute from timing
+        gen_time = total - (first or 0)
+        gen_tps = (generated - 1) / gen_time if generated > 1 and gen_time > 0 else 0.0
+    peak = getattr(last, "peak_memory", None)
     return {
         "first_token_ms": _ms(first if first is not None else total),
         "total_ms": _ms(total),
         "prompt_tokens": getattr(last, "prompt_tokens", 0),
-        "generated_tokens": getattr(last, "generation_tokens", 0),
+        "generated_tokens": generated,
         "prompt_tps": round(getattr(last, "prompt_tps", 0.0), 1),
-        "generation_tps": round(getattr(last, "generation_tps", 0.0), 1),
-        "peak_gb": round(getattr(last, "peak_memory", 0.0), 2),
+        "generation_tps": round(gen_tps, 1),
+        "peak_gb": round(peak, 2) if peak is not None else None,
+    }
+
+
+def bench_external(expert: Expert, prompts: List[str], max_tokens: int) -> dict:
+    """Time an Ollama / LM Studio expert. The app manages its memory, so only speed is measured;
+    'load_s' is the first request, which includes the app loading the model if it wasn't loaded."""
+    try:
+        expert.ensure_ready()
+    except ModelUnavailable as e:
+        return {"model": expert.model_name, "skipped": str(e)}
+    start = time.perf_counter()
+    _answer(expert, "Hi", 4)
+    load_s = time.perf_counter() - start
+    runs = [_answer(expert, p, max_tokens) for p in prompts]
+    return {
+        "model": expert.model_name,
+        "backend": expert.backend_kind,
+        "load_s": round(load_s, 2),
+        "memory_gb": None,
+        "first_token_ms": statistics.median(r["first_token_ms"] for r in runs),
+        "generation_tps": round(statistics.median(r["generation_tps"] for r in runs), 1),
+        "prompt_tps": None,
+        "peak_gb": None,
+        "runs": runs,
     }
 
 
 def bench_model(pool: ModelPool, expert: Expert, prompts: List[str], max_tokens: int) -> dict:
     """Load one expert from scratch and time its answers."""
+    if expert.external:
+        pool.unload_all()
+        return bench_external(expert, prompts, max_tokens)
     mx = _mlx()
     pool.unload_all()
     gc.collect()
@@ -154,13 +187,16 @@ def bench_model(pool: ModelPool, expert: Expert, prompts: List[str], max_tokens:
     }
 
 
-def bench_auto(router: Router, experts: Dict[str, Expert], max_tokens: int) -> dict:
+def bench_auto(router: Router, experts: Dict[str, Expert], max_tokens: int, result_models: Optional[dict] = None) -> dict:
     """Message -> routing -> first token, with the chosen expert already loaded."""
     results = []
+    result_models = result_models or {}
     for intent, prompts in SPEED_PROMPTS.items():
         expert = experts[intent]
-        if not expert.pool.is_loaded(expert.model_name):
-            continue
+        if not expert.external and not expert.pool.is_loaded(expert.model_name):
+            continue  # MLX expert that wasn't measured (e.g. not downloaded)
+        if expert.external and "load_s" not in result_models.get(intent, {}):
+            continue  # Ollama / LM Studio expert that was skipped
         text = prompts[0]
         start = time.perf_counter()
         chosen = experts.get(router.classify(text), experts["default"])
@@ -200,7 +236,7 @@ def run(download: bool = False, max_tokens: int = 128, log: Callable[[str], None
         if name in measured_names:
             result["models"][intent] = {"model": name, "same_as": measured_names[name]}
             continue
-        if not download and not is_cached(name):
+        if not expert.external and not download and not is_cached(name):
             result["models"][intent] = {"model": name, "skipped": "not downloaded (use --download)"}
             log(f"{intent}: skipped, not downloaded")
             continue
@@ -209,8 +245,12 @@ def run(download: bool = False, max_tokens: int = 128, log: Callable[[str], None
         measured_names[name] = intent
 
     # Leave the last measured expert loaded and time the full auto path for it.
-    result["auto"] = bench_auto(router, experts, max_tokens)
+    result["auto"] = bench_auto(router, experts, max_tokens, result["models"])
     return result
+
+
+def _gb(value, width=9) -> str:
+    return f"{value:.2f}GB".rjust(width) if value is not None else "-".rjust(width)
 
 
 def format_report(r: dict) -> str:
@@ -235,8 +275,9 @@ def format_report(r: dict) -> str:
             out.append(f"{intent:<9}{model:<34}  same model as {m['same_as']}")
         else:
             out.append(
-                f"{intent:<9}{model:<34}{m['load_s']:>6.2f}s{m['memory_gb']:>7.2f}GB{m['first_token_ms']:>9.0f}ms"
-                f"{m['generation_tps']:>11.1f}{m['peak_gb']:>6.2f}GB"
+                f"{intent:<9}{model:<34}{m['load_s']:>6.2f}s{_gb(m['memory_gb'])}{m['first_token_ms']:>9.0f}ms"
+                f"{m['generation_tps']:>11.1f}{_gb(m['peak_gb'], 8)}"
+                + (f"  ({m['backend']} manages its memory)" if m.get("backend") else "")
             )
     autos = [a for a in r["auto"]["runs"] if "first_token_ms" in a]
     if autos:

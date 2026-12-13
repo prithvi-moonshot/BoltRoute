@@ -142,7 +142,20 @@ class Governor:
         return Decision(True, "fits", snap)
 
 
-class NotEnoughMemory(RuntimeError):
+class ModelUnavailable(RuntimeError):
+    """A model can't answer right now. `kind` is reported to clients as the fallback reason."""
+
+    kind = "unavailable"
+
+    def __init__(self, message: str, kind: Optional[str] = None):
+        super().__init__(message)
+        if kind:
+            self.kind = kind
+
+
+class NotEnoughMemory(ModelUnavailable):
+    kind = "low-memory"
+
     def __init__(self, model: str, need: int, decision: Decision):
         self.model, self.need, self.decision = model, need, decision
-        super().__init__(f"Not loading {model} ({need / GIB:.1f} GB): {decision.reason}.")
+        RuntimeError.__init__(self, f"Not loading {model} ({need / GIB:.1f} GB): {decision.reason}.")

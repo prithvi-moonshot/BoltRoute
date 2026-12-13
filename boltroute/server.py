@@ -13,7 +13,6 @@ Security defaults:
 - Request and response text is never logged.
 """
 import hmac
-import ipaddress
 import json
 import socket
 import sys
@@ -26,6 +25,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 from . import __version__, config
 from .experts import Expert, default_experts, ready_expert
 from .models import ModelPool
+from .net import is_loopback
 from .router import Router
 
 MAX_BODY_BYTES = 1_000_000
@@ -38,15 +38,6 @@ class APIError(Exception):
     def __init__(self, status: int, message: str, code: str = "invalid_request_error"):
         super().__init__(message)
         self.status, self.message, self.code = status, message, code
-
-
-def is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def host_header_name(value: str) -> str:
@@ -388,14 +379,14 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
 def route_headers(info: dict) -> dict:
     headers = {"X-BoltRoute-Intent": info["intent"], "X-BoltRoute-Model": info["model"]}
     if info.get("fallback"):
-        headers["X-BoltRoute-Fallback"] = "low-memory"
+        headers["X-BoltRoute-Fallback"] = info["fallback"]["reason"]
     return headers
 
 
 def boltroute_field(info: dict) -> dict:
     field = {"intent": info["intent"], "scores": info["scores"]}
     if info.get("fallback"):
-        field["fallback"] = {"reason": "low-memory", "detail": info["fallback"]}
+        field["fallback"] = info["fallback"]
     return field
 
 
