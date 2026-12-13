@@ -1,10 +1,41 @@
 # ⚡ BoltRoute
 
-**A local-first LLM router for Apple Silicon, built on [MLX](https://github.com/ml-explore/mlx).**
+**`model: "auto"` for your Mac.** One local, OpenAI-compatible endpoint that sends each request to the right small model, and won't load a model your Mac doesn't have the memory for.
 
-BoltRoute sends each query to the small local model best suited to it. A tiny router model classifies the query, and a specialist model (coding, math, or general) answers it. Specialists load only when they're needed, so several of them can share a 16 GB Mac.
+[![PyPI](https://img.shields.io/pypi/v/boltroute)](https://pypi.org/project/boltroute/)
+[![Python](https://img.shields.io/pypi/pyversions/boltroute)](https://pypi.org/project/boltroute/)
+[![CI](https://github.com/prithvi-moonshot/BoltRoute/actions/workflows/ci.yml/badge.svg)](https://github.com/prithvi-moonshot/BoltRoute/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Everything runs on your machine. The only network traffic is downloading each model from Hugging Face the first time it's used. After that, models load from disk with no network access at all, and BoltRoute never runs code shipped inside a model repo. See [Security and privacy](#security-and-privacy).
+```bash
+pip install boltroute
+boltroute init      # picks models that fit your Mac, asks before downloading
+boltroute serve     # point any OpenAI-compatible app at http://127.0.0.1:8484/v1, model "auto"
+```
+
+![BoltRoute routing a coding, a math and a general question to different experts, learning from a correction, and reporting the Mac's memory](docs/demo.gif)
+
+<sub>Recorded live on an M4 Mac with 16 GB under memory pressure, with no edits. The script is in [`docs/demo.tape`](docs/demo.tape).</sub>
+
+## Why BoltRoute
+
+- **It picks the model for you.** Each message goes to a coding, math or general expert in about 6 ms. When it picks wrong, `/wrong default` teaches it.
+- **It doesn't push your Mac into swap.** Before every load it reads macOS memory pressure, free memory and swap. If a model won't fit, one that's already loaded answers, and the response says why.
+- **It uses the models you already have.** Name experts `ollama:<model>` or `lmstudio:<model>`, or mix them with MLX models BoltRoute runs itself.
+- **It's local and locked down.** The server listens on localhost only and there's no telemetry. It never runs code shipped in model repos, models are pinned to tested commits, and each PyPI release carries signed provenance from this repo.
+
+## How it compares
+
+BoltRoute isn't a replacement for Ollama or LM Studio. It can sit in front of them.
+
+| | Picks the model per message | Checks macOS memory pressure before loading | Learns from your corrections |
+|---|---|---|---|
+| **BoltRoute** | Yes (`model: "auto"`) | Yes, and falls back to a loaded model | Yes |
+| Ollama | No, the request names the model | Checks the model fits, unloads idle models (5 min default, up to 3 loaded) | No |
+| LM Studio | No, the request names the model | Loads on first request, unloads after idle time or when the next one loads | No |
+| llama-swap | No, routes by model name | Swaps to the requested model, unloads on idle timer | No |
+
+Based on each project's documentation as of December 2026.
 
 > **Status: early release (v0.1).** The terminal chat, the OpenAI-compatible API server (`boltroute serve`, with `model: "auto"`), the memory governor, `boltroute bench`, and Ollama and LM Studio backends work today. See the [roadmap](#roadmap) for what's next.
 
