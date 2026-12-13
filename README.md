@@ -12,7 +12,7 @@ Everything runs on your machine. The only network traffic is downloading model w
 
 ## How it works
 
-1. **Router.** `Qwen2.5-0.5B-Instruct` classifies each message as `coding`, `math` or `default`. If its answer is unclear, keyword rules decide. The router stays in memory.
+1. **Router.** The router doesn't generate text. It turns each message into an embedding using `Qwen2.5-0.5B-Instruct` (the average of the model's final hidden states) and picks the intent (`coding`, `math` or `default`) whose [labeled examples](boltroute/examples.py) are closest. This takes about 10 ms per message on an M4. The router model stays in memory.
 2. **Experts.** The chosen expert is loaded on first use. By default only one expert stays in memory at a time; switching to another expert unloads the previous one (least recently used first).
 3. **Memory.** Facts you save with `/add` are included in the expert's prompt for the rest of the session. They are not saved to disk.
 
@@ -86,6 +86,19 @@ Set these environment variables to change the defaults. Model values can be Hugg
 
 If you change a model, check its license before using it commercially; model weights carry their own terms.
 
+## Routing accuracy
+
+On 50 hand-written test prompts (M4 Mac, 16 GB), the router picked the intended expert for 46:
+
+| Set | Correct |
+|---|---|
+| Clear-cut prompts | 35 / 35 |
+| Deliberately ambiguous prompts | 11 / 15 |
+
+The misses all went to `coding`: tech-adjacent questions that aren't programming ("explain how neural networks learn") and very short messages ("lol"). The earlier approach, asking the model to name the intent, got about half right. These prompts were written by the author, so treat the numbers as a sanity check, not a benchmark.
+
+To change routing, add examples to [`boltroute/examples.py`](boltroute/examples.py) or pass your own `(text, intent)` pairs to `Router(examples=...)`. New intents work the same way.
+
 ## Tests
 
 ```bash
@@ -99,7 +112,7 @@ The tests replace MLX with fakes, so they run in about a second and need no mode
 - **`boltroute serve`**: an OpenAI-compatible local endpoint where `model: "auto"` picks the model per request.
 - **Memory governor**: read macOS memory pressure and never load a model that would push the Mac into swap.
 - **Use models you already have**: Ollama and LM Studio as backends.
-- **Faster router**: an embedding classifier instead of a generating model.
+- **Smarter routing**: send low-confidence messages to the general model, and learn from your feedback.
 - **`boltroute bench`**: measure quality, time to first token (including model load), memory and energy on your own Mac.
 
 No benchmark numbers are published yet. They will come from `boltroute bench`, and you'll be able to reproduce them.
