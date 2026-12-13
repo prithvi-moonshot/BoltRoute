@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# The workflow's GitHub token can only read the code, whatever the repo default.
+permissions:
+  contents: read
+
 jobs:
   test:
     # MLX needs Apple Silicon; macos-latest runners are arm64.
