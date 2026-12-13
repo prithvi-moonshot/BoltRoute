@@ -11,7 +11,13 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Prithvi Rana" }]
 requires-python = ">=3.11"
-dependencies = ["mlx-lm>=0.30", "huggingface_hub>=0.26"]
+# Lower bounds are the versions BoltRoute is tested with; upper bounds stop an
+# untested release from installing until Dependabot raises them and CI passes.
+dependencies = [
+    "mlx>=0.32.5,<0.33",
+    "mlx-lm>=0.32.2,<0.33",
+    "huggingface_hub>=2.7,<3",
+]
 keywords = ["llm", "router", "mlx", "apple-silicon", "local-first"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
