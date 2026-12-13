@@ -1,0 +1,18 @@
+# Dependabot opens pull requests for dependency updates; CI tests each one.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Raise the version ranges in pyproject.toml when a new release appears.
+    versioning-strategy: increase
+    groups:
+      # mlx and mlx-lm are released together and depend on each other.
+      mlx:
+        patterns: ["mlx", "mlx-lm", "mlx-metal"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
