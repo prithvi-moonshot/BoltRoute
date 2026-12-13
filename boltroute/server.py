@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Dict, Iterator, List, Optional, Tuple
 
 from . import __version__, config
-from .experts import Expert, default_experts
+from .experts import Expert, default_experts, ready_expert
 from .models import ModelPool
 from .router import Router
 
@@ -178,16 +178,23 @@ class App:
         stops = parse_stop(body.get("stop"))
         return messages, model, params, stops
 
-    def choose(self, model: str, messages) -> Tuple[Expert, Optional[Dict[str, float]]]:
-        """Pick the expert and make sure its model is in memory, before any response is sent."""
-        expert, scores = self.pick_expert(model, messages)
-        expert.pool.get(expert.model_name)
-        return expert, scores
+    def choose(self, model: str, messages):
+        """Pick the expert and get its model into memory, before any response is sent.
 
-    def run(self, expert: Expert, scores, messages, params, stops) -> Iterator[Tuple[str, Optional[dict]]]:
+        Returns (expert, scores, fallback): if the chosen model doesn't fit in memory,
+        `expert` answers with an already-loaded model and `fallback` says why.
+        """
+        expert, scores = self.pick_expert(model, messages)
+        expert, fallback = ready_expert(expert, self.experts, self.router.model_name)
+        return expert, scores, fallback
+
+    def status(self) -> dict:
+        return self.router.pool.status()
+
+    def run(self, expert: Expert, scores, messages, params, stops, fallback=None) -> Iterator[Tuple[str, Optional[dict]]]:
         """Yields (text, None) pieces, then ("", info) once with the result details.
         Must be consumed while holding self.lock."""
-        info = {"intent": expert.name, "model": expert.model_name, "scores": scores}
+        info = {"intent": expert.name, "model": expert.model_name, "scores": scores, "fallback": fallback}
         stop = StopFilter(stops)
         finish, prompt_tokens, completion_tokens = "length", 0, 0
         for r in expert.stream_chat(messages, **params):
@@ -277,6 +284,8 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
                 path = self.path.split("?")[0].rstrip("/")
                 if path == "/health":
                     self.send_json(200, {"status": "ok", "version": __version__})
+                elif path == "/status":
+                    self.send_json(200, app.status())
                 elif path == "/v1/models":
                     self.send_json(200, app.models())
                 else:
@@ -300,11 +309,11 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
             with app.lock:
                 started = False
                 try:
-                    expert, scores = app.choose(model, messages)
-                    pieces = app.run(expert, scores, messages, params, stops)
+                    expert, scores, fallback = app.choose(model, messages)
+                    pieces = app.run(expert, scores, messages, params, stops, fallback)
                     started = True
                     if stream:
-                        self.stream_response(expert, scores, pieces, include_usage)
+                        self.stream_response(expert, fallback, pieces, include_usage)
                     else:
                         self.full_response(pieces)
                 except APIError as e:
@@ -338,18 +347,18 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
                         }
                     ],
                     "usage": info["usage"],
-                    "boltroute": {"intent": info["intent"], "scores": info["scores"]},
+                    "boltroute": boltroute_field(info),
                 },
                 route_headers(info),
             )
 
-        def stream_response(self, expert: Expert, scores, pieces, include_usage: bool):
+        def stream_response(self, expert: Expert, fallback, pieces, include_usage: bool):
             cid, created, model = f"chatcmpl-{uuid.uuid4().hex}", int(time.time()), expert.model_name
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Connection", "close")
-            for k, v in route_headers({"intent": expert.name, "model": model}).items():
+            for k, v in route_headers({"intent": expert.name, "model": model, "fallback": fallback}).items():
                 self.send_header(k, v)
             self.end_headers()
 
@@ -367,7 +376,7 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
                 if info is None:
                     event(delta({"content": piece}))
                     continue
-                event(delta({}, info["finish_reason"]), boltroute={"intent": info["intent"], "scores": info["scores"]})
+                event(delta({}, info["finish_reason"]), boltroute=boltroute_field(info))
                 if include_usage:
                     event([], usage=info["usage"])
             self.wfile.write(b"data: [DONE]\n\n")
@@ -377,7 +386,17 @@ def make_handler(app: App, api_key: Optional[str], check_host: bool):
 
 
 def route_headers(info: dict) -> dict:
-    return {"X-BoltRoute-Intent": info["intent"], "X-BoltRoute-Model": info["model"]}
+    headers = {"X-BoltRoute-Intent": info["intent"], "X-BoltRoute-Model": info["model"]}
+    if info.get("fallback"):
+        headers["X-BoltRoute-Fallback"] = "low-memory"
+    return headers
+
+
+def boltroute_field(info: dict) -> dict:
+    field = {"intent": info["intent"], "scores": info["scores"]}
+    if info.get("fallback"):
+        field["fallback"] = {"reason": "low-memory", "detail": info["fallback"]}
+    return field
 
 
 def check_bind(host: str, api_key: Optional[str]) -> None:

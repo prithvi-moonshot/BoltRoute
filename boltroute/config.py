@@ -35,6 +35,11 @@ MATH_MODEL = os.getenv(
 # How many expert models may stay in memory at once (the router is not counted).
 MAX_LOADED_EXPERTS = int(os.getenv("BOLTROUTE_MAX_LOADED_EXPERTS", "1"))
 
+# Memory to keep free for macOS and your other apps when loading a model (GB).
+# Doubled while the system reports memory pressure "warning"; at "critical",
+# no new model loads and an already-loaded one answers instead.
+MIN_FREE_GB = float(os.getenv("BOLTROUTE_MIN_FREE_GB", "2"))
+
 # Maximum tokens an expert generates per answer.
 MAX_TOKENS = int(os.getenv("BOLTROUTE_MAX_TOKENS", "512"))
 
