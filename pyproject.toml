@@ -16,7 +16,7 @@ requires-python = ">=3.11"
 dependencies = [
     "mlx>=0.32.5,<0.33",
     "mlx-lm>=0.32.2,<0.33",
-    "huggingface_hub>=2.7,<3",
+    "huggingface_hub>=2.8.0,<3",
 ]
 keywords = ["llm", "router", "mlx", "apple-silicon", "local-first"]
 classifiers = [
